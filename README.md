@@ -16,11 +16,22 @@ This project was inspired by the article [Building a Multi-Document RAG System](
 - **Local LLM**: Powered by Ollama for private, offline AI inference
 - **Semantic Chunking**: Smart text splitting that preserves context between chunks
 
+## Fast checks
+
+In a Python 3.10+ virtual environment, run these commands from the repository root.
+
+```bash
+python -m pip install langchain-core==1.2.9
+python -m unittest tests.test_single_retrieval tests.test_indexing -v
+```
+
+The lightweight suite uses mocked providers and checks that one search supplies the prompt, displayed sources, and log call. It uses synthetic documents and mocked providers, so it runs offline after setup without downloading models or installing provider packages. It does not exercise the real PDF, embedding, Chroma, or Ollama integrations.
+
 ## Installation
 
 ### Prerequisites
 
-- Python 3.8+
+- Python 3.10+
 - [Ollama](https://ollama.ai/) installed and running
 - At least one Ollama model pulled (e.g., `ollama pull llama3`)
 
@@ -79,7 +90,7 @@ python multiDocRAG.py --chunk-size 1500 --chunk-overlap 300
 # Point to a different documents folder
 python multiDocRAG.py --docs ./my_documents
 
-# Force rebuild the vector database
+# Index the complete folder, reusing an identical snapshot
 python multiDocRAG.py --rebuild
 
 # Enable verbose output
@@ -101,8 +112,35 @@ python multiDocRAG.py --model mistral --top-k 4 --chunk-size 2000 --verbose
 | `--model` | Ollama model name | `llama3` |
 | `--embedding-model` | HuggingFace embedding model | `all-MiniLM-L6-v2` |
 | `--log-file` | Query history log file | `query_history.jsonl` |
-| `--rebuild` | Force rebuild vector database | `False` |
+| `--rebuild` | Build or reuse a snapshot for the complete folder | `False` |
 | `-v, --verbose` | Enable verbose output | `False` |
+
+### Rebuilds and recovery
+
+Use `--rebuild` with the complete PDF folder and a single writer. A changed
+set of chunks, source metadata or embedding model name selects a separate
+collection under `--db-path/.multidoc-rag-v1/`. Identical inputs reuse the
+same collection. If you change model weights under the same name, use a
+new database path. Keep the log file outside the snapshot directory.
+
+The active marker changes only after the new collection is complete.
+Unreadable or textless PDFs stop the build. With no published snapshot,
+a pre-existing `rag_docs` index remains usable. Keep using its original
+embedding model. Older snapshots, incomplete builds and legacy data stay
+on disk, including text from withdrawn documents. Rebuilding does not erase
+that data. No index migration or cleanup is performed.
+
+### Offline tests
+
+After installing dependencies, run from the repository root.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Default discovery also works. The integration suite generates temporary PDFs
+and Chroma indexes, uses deterministic embeddings and stubs model generation.
+For the core-only suite, use the Fast checks commands above.
 
 ### Example Session
 

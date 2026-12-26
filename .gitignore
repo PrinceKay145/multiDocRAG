@@ -41,6 +41,7 @@ venv.bak/
 
 # RAG System Specific
 chroma_db/
+.multidoc-rag-v1/
 *.jsonl
 query_history.*
 *.log
