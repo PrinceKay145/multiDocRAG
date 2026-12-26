@@ -10,7 +10,6 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import Chroma
 from langchain_ollama import ChatOllama
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
 
 def load_documents(folder_path: str):
@@ -92,20 +91,10 @@ def query_rag_system(query_text, vector_store, k=3, model="llama3"):
         {questions}"""
     )
 
-    chain = (
-        {
-            "context": retriever | format_docs,
-            "questions": RunnablePassthrough(),
-        }
-        | prompt
-        | llm
-        | StrOutputParser()
-    )
-
-    answer = chain.invoke(query_text)
-
-    # Retrieve source documents separately to preserve metadata
     source_docs = retriever.invoke(query_text)
+    chain = prompt | llm | StrOutputParser()
+    answer = chain.invoke({"context": format_docs(source_docs), "questions": query_text})
+
     sources = [
         {
             "filename": os.path.basename(doc.metadata.get("source", "Unknown")),
