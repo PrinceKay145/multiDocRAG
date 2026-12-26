@@ -16,6 +16,17 @@ This project was inspired by the article [Building a Multi-Document RAG System](
 - **Local LLM**: Powered by Ollama for private, offline AI inference
 - **Semantic Chunking**: Smart text splitting that preserves context between chunks
 
+## Fast checks
+
+In a Python 3.10+ virtual environment, run these commands from the repository root.
+
+```bash
+python -m pip install langchain-core==1.2.9
+python -m unittest discover -s tests -v
+```
+
+The CLI regression test checks that one search supplies the prompt, displayed sources, and log call. It uses synthetic documents and mocked providers, so it runs offline after setup without downloading models or installing provider packages. It does not exercise the real PDF, embedding, Chroma, or Ollama integrations.
+
 ## Installation
 
 ### Prerequisites
