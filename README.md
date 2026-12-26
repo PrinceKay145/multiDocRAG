@@ -89,6 +89,18 @@ python multiDocRAG.py -v
 python multiDocRAG.py --model mistral --top-k 4 --chunk-size 2000 --verbose
 ```
 
+### Rebuilding an existing index
+
+Run `--rebuild` with the complete PDF folder. It replaces the contents of the
+`rag_docs` collection at `--db-path`, including records for PDFs no longer in
+that folder. Keep a backup if the index contains data you cannot recreate.
+Use one writer and stop other readers while rebuilding.
+
+The CLI stops on unreadable PDFs or an empty input. It removes old records
+only after all replacement batches have been written. Chroma does not make
+the entire rebuild atomic. An interruption can leave both generations in the
+collection. Repeat a complete rebuild to recover.
+
 ### CLI Options
 
 | Option | Description | Default |
