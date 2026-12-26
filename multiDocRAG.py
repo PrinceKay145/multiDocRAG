@@ -218,6 +218,7 @@ def main():
         print("Loading existing vector database...")
         vector_store = Chroma(
             persist_directory=args.db_path,
+            embedding_function=embedding_function,
             collection_name="rag_docs"
         )
 
