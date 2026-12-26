@@ -59,6 +59,10 @@ class SourceTest(unittest.TestCase):
             ):
                 cli.main()
 
+        embedder = fake_imports["langchain_huggingface"].HuggingFaceEmbeddings
+        embedder.assert_called_once()
+        chroma = fake_imports["langchain_community.vectorstores"].Chroma
+        self.assertIs(chroma.call_args.kwargs["embedding_function"], embedder.return_value)
         store.as_retriever.assert_called_once_with(search_kwargs={"k": 1})
         search.assert_called_once_with("Kite quota")
         self.assertIn("[Source: A.pdf, Page: 1]\n50 seats", prompts[0])
