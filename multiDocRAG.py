@@ -3,20 +3,22 @@ import json
 import argparse
 from datetime import datetime
 
-def load_documents(folder_path: str):
+def load_documents(folder_path: str, *, strict=False):
     from langchain_community.document_loaders import PyPDFLoader
 
     if not os.path.exists(folder_path):
         raise FileNotFoundError(f"folder {folder_path} does not exist")
     documents = []
     for filename in os.listdir(folder_path):
-        if filename.endswith('.pdf'):
+        if filename.lower().endswith('.pdf'):
             file_path = os.path.join(folder_path,filename)
             print(f"Loading: {filename}")
             try:
                 loader = PyPDFLoader(file_path)
                 documents.extend(loader.load())
             except Exception as e:
+                if strict:
+                    raise RuntimeError(f"Cannot rebuild without {filename}") from e
                 print(f"Error loading {filename}: {e}")
     return documents
 
@@ -36,7 +38,9 @@ def create_embeddings(model_name="sentence-transformers/all-MiniLM-L6-v2"):
 
     return HuggingFaceEmbeddings(model_name=model_name)
 
-def create_vector_store(chunks, embedding_function, persist_directory="./chroma_db"):
+def create_vector_store(
+    chunks, embedding_function, persist_directory="./chroma_db", *, rebuild=False
+):
     from itertools import islice
     from uuid import uuid4
 
@@ -53,6 +57,8 @@ def create_vector_store(chunks, embedding_function, persist_directory="./chroma_
         persist_directory=persist_directory,
         collection_name="rag_docs",
     )
+    # Snapshot only the old IDs. Keep the previous index until every write succeeds.
+    old_ids = vector_store.get(include=[])["ids"] if rebuild else []
     # Bound the list of Python float vectors returned by the embedding provider.
     ids = []
     try:
@@ -66,6 +72,8 @@ def create_vector_store(chunks, embedding_function, persist_directory="./chroma_
         for start in range(0, len(ids), batch_size):
             vector_store.delete(ids=ids[start:start + batch_size])
         raise
+    for start in range(0, len(old_ids), batch_size):
+        vector_store.delete(ids=old_ids[start:start + batch_size])
     return vector_store
 
 def format_docs(docs):
@@ -233,8 +241,12 @@ def main():
     # Create or load vector store
     if args.rebuild or not os.path.exists(args.db_path):
         print("Creating vector database...")
-        chunks = split_text(load_documents(args.docs), args.chunk_size, args.chunk_overlap)
-        vector_store = create_vector_store(chunks, embedding_function, args.db_path)
+        chunks = split_text(
+            load_documents(args.docs, strict=args.rebuild), args.chunk_size, args.chunk_overlap
+        )
+        vector_store = create_vector_store(
+            chunks, embedding_function, args.db_path, rebuild=args.rebuild
+        )
         del chunks
         print("Vector database created successfully")
     else:

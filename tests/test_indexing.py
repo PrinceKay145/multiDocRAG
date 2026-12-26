@@ -54,3 +54,37 @@ class IndexTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No text chunks"):
             create_vector_store([], object())
         self.chroma.assert_not_called()
+
+    def test_rebuild_retires_old_ids_only_after_the_last_write(self):
+        self.store.get.return_value = {"ids": [f"old-{i}" for i in range(512)] + ["stale"]}
+        create_vector_store(self.chunks, object(), rebuild=True)
+        self.store.get.assert_called_once_with(include=[])
+        self.assertEqual(
+            [c[0] for c in self.store.method_calls],
+            ["get", "add_documents", "add_documents", "add_documents", "delete", "delete"],
+        )
+        self.assertEqual(
+            [i for c in self.store.delete.call_args_list for i in c.kwargs["ids"]],
+            self.store.get.return_value["ids"],
+        )
+
+    def test_failed_rebuild_preserves_old_ids(self):
+        self.store.get.return_value = {"ids": ["previous"]}
+        self.store.add_documents.side_effect = [None, RuntimeError("failed")]
+        with self.assertRaisesRegex(RuntimeError, "failed"):
+            create_vector_store(self.chunks, object(), rebuild=True)
+        for deletion in self.store.delete.call_args_list:
+            self.assertNotIn("previous", deletion.kwargs["ids"])
+
+    def test_unreadable_pdf_aborts_rebuild(self):
+        from multiDocRAG import load_documents
+
+        loader = Mock()
+        loader.return_value.load.side_effect = OSError("unreadable")
+        provider = SimpleNamespace(PyPDFLoader=loader)
+        with (
+            patch.dict(sys.modules, {"langchain_community.document_loaders": provider}),
+            patch("os.listdir", return_value=["unreadable.PDF"]),
+            self.assertRaisesRegex(RuntimeError, "unreadable.PDF"),
+        ):
+            load_documents(".", strict=True)
