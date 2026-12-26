@@ -37,14 +37,35 @@ def create_embeddings(model_name="sentence-transformers/all-MiniLM-L6-v2"):
     return HuggingFaceEmbeddings(model_name=model_name)
 
 def create_vector_store(chunks, embedding_function, persist_directory="./chroma_db"):
+    from itertools import islice
+    from uuid import uuid4
+
     from langchain_community.vectorstores import Chroma
 
-    vector_store = Chroma.from_documents(
-        documents=chunks,
-        embedding=embedding_function,
+    chunks = iter(chunks)
+    batch_size = 512
+    batch = list(islice(chunks, batch_size))
+    if not batch:
+        raise ValueError("No text chunks to index")
+
+    vector_store = Chroma(
+        embedding_function=embedding_function,
         persist_directory=persist_directory,
-        collection_name="rag_docs"
+        collection_name="rag_docs",
     )
+    # Bound the list of Python float vectors returned by the embedding provider.
+    ids = []
+    try:
+        while batch:
+            batch_ids = [str(uuid4()) for _ in batch]
+            ids.extend(batch_ids)
+            vector_store.add_documents(batch, ids=batch_ids)
+            batch = list(islice(chunks, batch_size))
+    except (Exception, KeyboardInterrupt):
+        # Only undo this build's writes, including a partially inserted batch.
+        for start in range(0, len(ids), batch_size):
+            vector_store.delete(ids=ids[start:start + batch_size])
+        raise
     return vector_store
 
 def format_docs(docs):
@@ -212,9 +233,9 @@ def main():
     # Create or load vector store
     if args.rebuild or not os.path.exists(args.db_path):
         print("Creating vector database...")
-        docs = load_documents(args.docs)
-        chunks = split_text(docs, args.chunk_size, args.chunk_overlap)
+        chunks = split_text(load_documents(args.docs), args.chunk_size, args.chunk_overlap)
         vector_store = create_vector_store(chunks, embedding_function, args.db_path)
+        del chunks
         print("Vector database created successfully")
     else:
         from langchain_community.vectorstores import Chroma
