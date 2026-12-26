@@ -2,18 +2,10 @@ import os
 import json
 import argparse
 from datetime import datetime
-from langchain_community.document_loaders import PyPDFLoader
-from langchain_community.vectorstores.pgembedding import EmbeddingStore
-from langchain_core import embeddings
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_community.vectorstores import Chroma
-from langchain_ollama import ChatOllama
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
 
 def load_documents(folder_path: str):
-    ## get pdfs from a folder_path, then load them into documents
+    from langchain_community.document_loaders import PyPDFLoader
+
     if not os.path.exists(folder_path):
         raise FileNotFoundError(f"folder {folder_path} does not exist")
     documents = []
@@ -29,7 +21,8 @@ def load_documents(folder_path: str):
     return documents
 
 def split_text(documents, chunk_size=1000, chunk_overlap=200):
-    ## split documents into chunks, using RecursiveCharacterTextSplitter that split text by paragraphs then sentences... so related texts can stay together
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap, #this creates a sliding window, making sure context is preserved between chunks
@@ -39,11 +32,13 @@ def split_text(documents, chunk_size=1000, chunk_overlap=200):
     return chunks
 
 def create_embeddings(model_name="sentence-transformers/all-MiniLM-L6-v2"):
-    ## create embeddings for chunks
-    embedding_function = HuggingFaceEmbeddings(model_name=model_name)
-    return embedding_function
+    from langchain_huggingface import HuggingFaceEmbeddings
+
+    return HuggingFaceEmbeddings(model_name=model_name)
 
 def create_vector_store(chunks, embedding_function, persist_directory="./chroma_db"):
+    from langchain_community.vectorstores import Chroma
+
     vector_store = Chroma.from_documents(
         documents=chunks,
         embedding=embedding_function,
@@ -75,7 +70,11 @@ def log_query(query, answer, sources, log_file="query_history.jsonl"):
     with open(log_file, "a") as f:
         f.write(json.dumps(entry) + "\n")
 
-def query_rag_system(query_text, vector_store, k=3, model="llama3"):
+def _build_query(vector_store, k, model):
+    from langchain_core.output_parsers import StrOutputParser
+    from langchain_core.prompts import ChatPromptTemplate
+    from langchain_ollama import ChatOllama
+
     llm = ChatOllama(model=model)
     retriever = vector_store.as_retriever(search_kwargs={"k": k})
 
@@ -91,23 +90,26 @@ def query_rag_system(query_text, vector_store, k=3, model="llama3"):
         {questions}"""
     )
 
-    source_docs = retriever.invoke(query_text)
     chain = prompt | llm | StrOutputParser()
-    answer = chain.invoke({"context": format_docs(source_docs), "questions": query_text})
 
-    sources = [
-        {
-            "filename": os.path.basename(doc.metadata.get("source", "Unknown")),
-            "page": doc.metadata.get("page", "N/A"),
-            "snippet": doc.page_content[:150] + "..."
-        }
-        for doc in source_docs
-    ]
+    def ask(query_text):
+        source_docs = retriever.invoke(query_text)
+        answer = chain.invoke({"context": format_docs(source_docs), "questions": query_text})
+        sources = [
+            {
+                "filename": os.path.basename(doc.metadata.get("source", "Unknown")),
+                "page": doc.metadata.get("page", "N/A"),
+                "snippet": doc.page_content[:150] + "..."
+            }
+            for doc in source_docs
+        ]
+        return {"answer": answer, "sources": sources}
 
-    return {
-        "answer": answer,
-        "sources": sources
-    }
+    return ask
+
+def query_rag_system(query_text, vector_store, k=3, model="llama3"):
+    ask = _build_query(vector_store, k, model)
+    return ask(query_text)
 
 def setup_cli_args():
     """Configure command-line arguments"""
@@ -215,6 +217,8 @@ def main():
         vector_store = create_vector_store(chunks, embedding_function, args.db_path)
         print("Vector database created successfully")
     else:
+        from langchain_community.vectorstores import Chroma
+
         print("Loading existing vector database...")
         vector_store = Chroma(
             persist_directory=args.db_path,
@@ -225,14 +229,16 @@ def main():
     print(f"Retrieving top-{args.top_k} documents per query")
     print(f"Logging queries to: {args.log_file}\n")
 
-    # Query loop
+    ask = None
     while True:
         query = input("\nAsk a question (or type 'exit' to quit): ")
         if query.lower() == 'exit':
             break
 
         print("Thinking...")
-        result = query_rag_system(query, vector_store, k=args.top_k, model=args.model)
+        if ask is None:
+            ask = _build_query(vector_store, args.top_k, args.model)
+        result = ask(query)
 
         print(f"\nAnswer:\n{result['answer']}")
         print(f"\nSources:")
